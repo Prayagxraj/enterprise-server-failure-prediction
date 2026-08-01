@@ -37,3 +37,7 @@ adaptation:
 evaluation:
   target_downtime_reduction: 0.40
   lead_time_hours: 6
+  loco_enabled: true
+  val_fraction: 0.2
+  cost_false_negative_hours: 4.0
+  cost_false_positive_hours: 0.5

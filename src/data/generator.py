@@ -72,24 +72,38 @@ class ServerDataGenerator:
         maintenance_list: list[pd.DataFrame] = []
         labels_list: list[pd.DataFrame] = []
 
+        client_profiles = {
+            cid: {
+                "mem_offset": float(self.rng.uniform(-10, 10)),
+                "disk_offset": float(self.rng.uniform(-80, 80)),
+                "latency_offset": float(self.rng.uniform(-5, 15)),
+            }
+            for cid in range(self.num_clients)
+        }
+
         for client_id in range(self.num_clients):
+            profile = client_profiles[client_id]
             n_dcs = self.rng.integers(
                 self.datacenters_range[0], self.datacenters_range[1] + 1
             )
             for dc_id in range(n_dcs):
                 for server_id in range(self.servers_per_datacenter):
                     server_key = f"client{client_id}_dc{dc_id}_srv{server_id}"
-                    failure_prob = self.rng.uniform(0.02, 0.08)
+                    failure_prob = self.rng.uniform(0.03, 0.07)
                     will_fail = self.rng.random() < failure_prob
+                    false_precursor = (not will_fail) and (self.rng.random() < 0.12)
+                    weak_signal = will_fail and (self.rng.random() < 0.25)
 
                     metrics = self._generate_metrics(
-                        client_id, dc_id, server_id, end_time, will_fail
+                        client_id, dc_id, server_id, end_time, will_fail,
+                        profile, false_precursor, weak_signal,
                     )
                     errors = self._generate_error_logs(
-                        client_id, dc_id, server_id, end_time, will_fail
+                        client_id, dc_id, server_id, end_time, will_fail,
+                        false_precursor, weak_signal,
                     )
                     crashes = self._generate_crash_logs(
-                        client_id, dc_id, server_id, end_time, will_fail
+                        client_id, dc_id, server_id, end_time, will_fail, weak_signal,
                     )
                     maintenance = self._generate_maintenance(
                         client_id, dc_id, server_id, end_time
@@ -134,27 +148,34 @@ class ServerDataGenerator:
         server_id: int,
         end_time: datetime,
         will_fail: bool,
+        profile: dict[str, float] | None = None,
+        false_precursor: bool = False,
+        weak_signal: bool = False,
     ) -> pd.DataFrame:
         """Generate time-series metrics with optional failure precursors."""
+        profile = profile or {"mem_offset": 0, "disk_offset": 0, "latency_offset": 0}
         timestamps = pd.date_range(
             end=end_time,
             periods=self.lookback_hours,
             freq="h",
         )
         n = len(timestamps)
-        base_mem = self.rng.uniform(40, 70)
-        base_disk = self.rng.uniform(100, 500)
-        base_latency = self.rng.uniform(5, 30)
+        base_mem = self.rng.uniform(40, 70) + profile["mem_offset"]
+        base_disk = self.rng.uniform(100, 500) + profile["disk_offset"]
+        base_latency = self.rng.uniform(5, 30) + profile["latency_offset"]
 
-        memory = base_mem + self.rng.normal(0, 5, n)
-        disk_io = base_disk + self.rng.normal(0, 50, n)
-        latency = base_latency + self.rng.normal(0, 3, n)
+        memory = base_mem + self.rng.normal(0, 8, n)
+        disk_io = base_disk + self.rng.normal(0, 60, n)
+        latency = base_latency + self.rng.normal(0, 5, n)
 
-        if will_fail:
+        if will_fail or false_precursor:
             decay = np.linspace(0, 1, n)
-            memory = memory + decay * self.rng.uniform(15, 30)
-            disk_io = disk_io + decay * self.rng.uniform(200, 400)
-            latency = latency + decay * self.rng.uniform(20, 80)
+            strength = self.rng.uniform(0.35, 0.7) if weak_signal else self.rng.uniform(0.85, 1.0)
+            if false_precursor:
+                strength *= 0.55
+            memory = memory + decay * self.rng.uniform(10, 25) * strength
+            disk_io = disk_io + decay * self.rng.uniform(120, 300) * strength
+            latency = latency + decay * self.rng.uniform(10, 50) * strength
 
         memory = np.clip(memory, 0, 100)
         disk_io = np.clip(disk_io, 0, None)
@@ -186,9 +207,16 @@ class ServerDataGenerator:
         server_id: int,
         end_time: datetime,
         will_fail: bool,
+        false_precursor: bool = False,
+        weak_signal: bool = False,
     ) -> pd.DataFrame:
         """Generate error log entries."""
-        n_logs = self.rng.integers(0, 20) if not will_fail else self.rng.integers(10, 50)
+        if will_fail:
+            n_logs = self.rng.integers(5, 35) if weak_signal else self.rng.integers(10, 50)
+        elif false_precursor:
+            n_logs = self.rng.integers(5, 20)
+        else:
+            n_logs = self.rng.integers(0, 20)
         if n_logs == 0:
             return pd.DataFrame(
                 columns=["timestamp", "client_id", "datacenter_id", "server_id", "message"]
@@ -226,9 +254,15 @@ class ServerDataGenerator:
         server_id: int,
         end_time: datetime,
         will_fail: bool,
+        weak_signal: bool = False,
     ) -> pd.DataFrame:
         """Generate crash log entries."""
-        n_logs = 0 if not will_fail else self.rng.integers(1, 8)
+        if not will_fail:
+            n_logs = 0
+        elif weak_signal:
+            n_logs = self.rng.integers(0, 3)
+        else:
+            n_logs = self.rng.integers(1, 8)
         if n_logs == 0:
             return pd.DataFrame(
                 columns=["timestamp", "client_id", "datacenter_id", "server_id", "message"]

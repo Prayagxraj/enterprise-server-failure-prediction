@@ -18,7 +18,11 @@ class MaintenanceFeatureExtractor:
         "network_maintenance",
     ]
 
-    def extract(self, maintenance: pd.DataFrame) -> pd.DataFrame:
+    def extract(
+        self,
+        maintenance: pd.DataFrame,
+        reference_time: pd.Timestamp | None = None,
+    ) -> pd.DataFrame:
         """Compute maintenance-based features per server."""
         if maintenance.empty:
             return pd.DataFrame(
@@ -37,9 +41,9 @@ class MaintenanceFeatureExtractor:
             .reset_index()
         )
 
-        reference_time = maintenance["timestamp"].max()
+        ref = reference_time or maintenance["timestamp"].max()
         agg["days_since_last_maintenance"] = (
-            (reference_time - agg["last_maintenance"]).dt.total_seconds() / 86400
+            (ref - agg["last_maintenance"]).dt.total_seconds() / 86400
         )
         agg = agg.drop(columns=["last_maintenance"])
 

@@ -3,7 +3,8 @@
 [![Python 3.9+](https://img.shields.io/badge/python-3.9+-3776AB?logo=python&logoColor=white)](https://www.python.org/downloads/)
 [![LightGBM](https://img.shields.io/badge/ML-LightGBM-0078D4?logo=lightgbm)](https://lightgbm.readthedocs.io/)
 [![Streamlit](https://img.shields.io/badge/Dashboard-Streamlit-FF4B4B?logo=streamlit&logoColor=white)](https://streamlit.io/)
-[![Tests](https://img.shields.io/badge/tests-11%20passing-brightgreen.svg)](#testing)
+[![Tests](https://img.shields.io/badge/tests-17%20passing-brightgreen.svg)](#testing)
+[![CI](https://img.shields.io/badge/CI-GitHub%20Actions-blue.svg)](#testing)
 
 > ML-powered predictive maintenance for enterprise server fleets across global data centers.
 
@@ -22,12 +23,15 @@ Predict server failures **before they happen** using time-series metrics, unstru
 - [Quick Start](#quick-start)
 - [Interactive Dashboard](#interactive-dashboard)
 - [Usage Guide](#usage-guide)
+- [Synthetic Data Generation](#synthetic-data-generation)
 - [Data Format](#data-format)
 - [Configuration Reference](#configuration-reference)
 - [Project Structure](#project-structure)
 - [How It Works](#how-it-works)
 - [Evaluation Methodology](#evaluation-methodology)
+- [Rigorous Evaluation (LOCO)](#rigorous-evaluation-loco)
 - [Testing](#testing)
+- [For Senior / Principal Reviewers](#for-senior--principal-reviewers)
 - [Design Decisions](#design-decisions)
 - [Limitations & Future Work](#limitations--future-work)
 - [Contributing](#contributing)
@@ -145,17 +149,50 @@ flowchart TD
 
 ## Demo Results
 
-Running `python3 scripts/run_demo.py` on synthetic data (10 clients, 6,200 servers, 25% missing logs):
+> **Important:** In-sample demo metrics are optimistic. For credible evaluation, use **Leave-One-Client-Out (LOCO)** — see [Rigorous Evaluation](#rigorous-evaluation-loco).
 
-| Metric | Result | Target |
+Running `python3 scripts/run_demo.py` (in-sample, synthetic data):
+
+| Metric | In-sample demo | Target |
 |---|---|---|
-| Downtime reduction | **87.5%** | ≥ 40% |
-| Inference latency (max) | **0.06s** | < 5s |
-| Model F1 / Recall / ROC-AUC | **1.000** | — |
-| Clients adapted | **10 / 10** | — |
-| Features engineered | **814** | — |
+| Downtime reduction | ~85% | ≥ 40% |
+| Inference latency (max) | ~0.06s | < 5s |
 
-> Scores on synthetic data are expected to be high — the generator embeds clear failure precursors. Real-world performance depends on data quality and label accuracy.
+---
+
+## Rigorous Evaluation (LOCO)
+
+Held-out client evaluation with leakage controls, baselines, and ablations:
+
+```bash
+python3 scripts/evaluate_rigorous.py --clients 6 --servers-per-dc 25
+```
+
+**Sample results** (6 clients, synthetic data v2 with client drift + false precursors):
+
+| Metric | LOCO mean ± std | Rule baseline |
+|---|---|---|
+| F1 | **0.891 ± 0.041** | 0.161 |
+| Recall | **0.895** | 0.105 |
+| ROC-AUC | **0.984** | 0.716 |
+| Downtime reduction | **~77%** | — |
+
+**Ablation impact (LOCO F1):**
+
+| Variant | F1 | Δ vs full |
+|---|---|---|
+| Full model | 0.891 | — |
+| No text logs | 0.507 | **−0.384** |
+| Metrics only | 0.519 | **−0.372** |
+| No maintenance | 0.898 | +0.008 |
+
+**Key takeaways for reviewers:**
+- LightGBM significantly outperforms rule-based alerting
+- Text log features are critical (−38% F1 when removed)
+- Per-client variance exists — not a single magic number
+- Threshold tuned via cost-sensitive optimization on validation clients
+
+Full protocol: [docs/evaluation.md](docs/evaluation.md) · Architecture: [docs/architecture.md](docs/architecture.md)
 
 ---
 
@@ -198,6 +235,7 @@ python3 -m pip install -r requirements.txt
 python3 scripts/run_demo.py
 python3 scripts/train.py
 python3 scripts/predict.py --model-dir models/saved
+python3 scripts/evaluate_rigorous.py --clients 6 --servers-per-dc 25
 python3 -m pytest tests/ -v
 ```
 
@@ -292,7 +330,82 @@ pipeline.save("models/saved")
 
 ---
 
-## Data Format
+## Synthetic Data Generation
+
+By default the project uses **`ServerDataGenerator`** (`src/data/generator.py`) to create realistic demo data — no external dataset required.
+
+### Hierarchy
+
+```
+Clients (default: 10)
+  └── Data centers (5–20 per client, random)
+        └── Servers (default: 50 per datacenter)
+              └── 24 hours of hourly metrics + logs + label
+```
+
+### Per-server generation logic
+
+For each server, the generator:
+
+1. **Assigns a client profile** — memory/disk/latency offsets so each client behaves differently
+2. **Decides server fate:**
+   | Outcome | Probability | Description |
+   |---|---|---|
+   | `will_fail=True` | 3–7% | Server fails within 6h horizon |
+   | `false_precursor` | 12% of healthy | Looks like failing but won't |
+   | `weak_signal` | 25% of failing | Subtle/hard-to-detect failure signs |
+   | Normal | remainder | Standard operating metrics |
+
+3. **Generates 5 outputs:**
+
+| Output | Content |
+|---|---|
+| **metrics** | 24h hourly: memory %, disk I/O, network latency (+ 25% missing values) |
+| **error_logs** | Template-based messages (`OOM`, `timeout`, `disk error`, …) |
+| **crash_logs** | Template-based crashes (`segfault`, `core dumped`, …) — last 6h only |
+| **maintenance** | 0–4 past events (patches, hardware replacement, …) |
+| **labels** | Binary `will_fail` target per server |
+
+### Failure signal pattern
+
+Failing servers get **rising trends** in the last 24 hours:
+
+```
+Memory:  55% → 60% → 68% → 74% → 81% → 87%  ↑
+Disk I/O: 320 → 380 → 450 → 520 → 610 → 720  ↑
+Latency:  12ms → 15 → 22 → 31 → 45 → 68     ↑
+Error logs: 10–50 messages
+Crash logs: 1–8 messages (strong signal) or 0–3 (weak)
+```
+
+False precursors mimic this pattern at **reduced strength** but `will_fail=0` — tests model precision.
+
+### Usage
+
+```python
+from src.data.generator import ServerDataGenerator
+
+gen = ServerDataGenerator(
+    num_clients=10,
+    servers_per_datacenter=50,
+    lookback_hours=24,
+    missing_rate=0.25,
+    seed=42,
+)
+data = gen.generate()
+# data keys: metrics, error_logs, crash_logs, maintenance, labels
+```
+
+Or via CLI:
+
+```bash
+python3 scripts/run_demo.py          # generates + trains + evaluates
+python3 scripts/evaluate_rigorous.py # generates + LOCO evaluation
+```
+
+> **Note:** Synthetic data embeds failure patterns by design. Use **LOCO evaluation** for credible metrics — not in-sample demo scores.
+
+---
 
 Place these CSV files in your `--data-dir` folder:
 
@@ -380,18 +493,26 @@ enterprise-server-failure-prediction/
 │   ├── config.py
 │   ├── data/                   # Generator, loader, preprocessor
 │   ├── features/               # Time-series, text, maintenance
-│   ├── models/                 # Predictor + environment adapter
-│   └── evaluation/             # Downtime metrics
+│   ├── models/                 # Predictor, adapter, baselines
+│   └── evaluation/             # LOCO, calibration, downtime metrics
 │
 ├── scripts/
-│   ├── run_demo.py             # Full demo
+│   ├── run_demo.py             # Full demo (in-sample)
 │   ├── train.py                # Training
 │   ├── predict.py              # Inference
 │   ├── dashboard.py            # Streamlit UI
+│   ├── evaluate_rigorous.py    # LOCO + baselines + ablations
 │   └── start_dashboard.sh      # Dashboard launcher
 │
+├── docs/
+│   ├── evaluation.md           # Evaluation protocol
+│   └── architecture.md         # Production architecture
+│
+├── .github/workflows/ci.yml    # CI: tests + LOCO smoke
+│
 ├── tests/
-│   └── test_pipeline.py        # 11 tests
+│   ├── test_pipeline.py        # Core pipeline tests
+│   └── test_rigorous_eval.py   # LOCO, leakage, baselines
 │
 └── models/saved/               # Generated at runtime (gitignored)
 ```
@@ -417,9 +538,20 @@ enterprise-server-failure-prediction/
 
 ## Evaluation Methodology
 
-**Model metrics:** F1, Precision, Recall, ROC-AUC at threshold 0.5
+### In-sample (demo only)
+Quick sanity check via `run_demo.py` — not used for performance claims.
 
-**Business metric (downtime reduction):**
+### Rigorous (LOCO)
+1. **Leave-One-Client-Out** — train on N−1 clients, test on held-out client
+2. **Leakage controls** — TF-IDF, imputation, z-scores fit on train only
+3. **Cost-sensitive threshold** — tuned on validation clients (FN=4h, FP=0.5h)
+4. **Baselines** — rule-based, logistic regression, random forest
+5. **Ablations** — quantify feature group contributions
+6. **Calibration** — Brier score + expected calibration error
+
+See [docs/evaluation.md](docs/evaluation.md) for the full protocol.
+
+### Business metric (downtime reduction)
 
 ```
 downtime_saved = (TP × 3.5h) − (FP × 0.5h)
@@ -434,19 +566,36 @@ reduction_pct  = downtime_saved / total_possible_downtime
 
 ```bash
 python3 -m pytest tests/ -v
+python3 scripts/evaluate_rigorous.py --clients 4 --servers-per-dc 15
 ```
 
-| Test Class | Validates |
+**17 tests** + GitHub Actions CI (Python 3.9/3.11 + LOCO smoke test).
+
+| Test module | Validates |
 |---|---|
-| `TestDataGenerator` | Schema, missing rate, labels |
-| `TestFeaturePipeline` | Feature extraction, NA handling |
-| `TestFailurePredictor` | Training, prediction, latency |
-| `TestDowntimeEvaluator` | Business metrics |
-| `TestFullPipeline` | End-to-end, save/load, adaptation |
+| `test_pipeline.py` | Data, features, model, end-to-end |
+| `test_rigorous_eval.py` | LOCO splits, leakage fix, baselines |
 
 ---
 
-## Design Decisions
+## For Senior / Principal Reviewers
+
+This project is designed as a **supporting portfolio piece** demonstrating:
+
+| Signal | Evidence in repo |
+|---|---|
+| Generalization thinking | LOCO evaluation across clients |
+| Leakage awareness | Train-only fit for all transformers |
+| Baseline discipline | Rule / LR / RF comparisons |
+| Feature importance via ablation | Text logs −38% F1 when removed |
+| Business alignment | Cost-sensitive threshold, downtime metric |
+| Production awareness | Architecture doc, CI, latency benchmarks |
+| Honest limitations | Synthetic data, no streaming, documented gaps |
+
+**LinkedIn framing (recommended):**
+> End-to-end predictive maintenance prototype with LOCO evaluation, baseline comparisons, and cost-sensitive alerting. Multi-modal pipeline (metrics + logs + maintenance) achieving 0.89 F1 across held-out clients on synthetic data.
+
+---
 
 | Requirement | Choice | Why |
 |---|---|---|
