@@ -15,7 +15,7 @@ from src.pipeline import ServerFailurePipeline
 
 def main():
     print("=" * 60)
-    print("Enterprise Server Failure Prediction System")
+    print("Sonar")
     print("=" * 60)
 
     pipeline = ServerFailurePipeline()

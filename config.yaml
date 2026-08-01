@@ -1,4 +1,4 @@
-# Enterprise Server Failure Prediction Configuration
+# Sonar Configuration
 
 data:
   num_clients: 10

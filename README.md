@@ -1,4 +1,4 @@
-# Enterprise Server Failure Prediction
+# Sonar
 
 [![Python 3.9+](https://img.shields.io/badge/python-3.9+-3776AB?logo=python&logoColor=white)](https://www.python.org/downloads/)
 [![LightGBM](https://img.shields.io/badge/ML-LightGBM-0078D4?logo=lightgbm)](https://lightgbm.readthedocs.io/)
@@ -641,6 +641,6 @@ This project is released under the [MIT License](LICENSE).
 ---
 
 <p align="center">
-  <strong>Enterprise Server Failure Prediction</strong><br>
+  <strong>Sonar</strong><br>
   Predictive maintenance at scale · Built with Python, LightGBM & Streamlit
 </p>
