@@ -1,0 +1,39 @@
+# Enterprise Server Failure Prediction Configuration
+
+data:
+  num_clients: 10
+  datacenters_per_client: [5, 20]
+  servers_per_datacenter: 500
+  lookback_hours: 24
+  prediction_horizon_hours: 6
+  missing_log_rate: 0.25
+
+model:
+  type: lightgbm
+  n_estimators: 200
+  max_depth: 8
+  learning_rate: 0.05
+  num_leaves: 64
+  min_child_samples: 20
+  subsample: 0.8
+  colsample_bytree: 0.8
+  class_weight: balanced
+
+features:
+  rolling_windows: [1, 6, 12, 24]  # hours
+  text_max_features: 500
+  include_missing_indicators: true
+
+inference:
+  max_prediction_seconds: 5.0
+  risk_threshold: 0.5
+  high_risk_threshold: 0.75
+
+adaptation:
+  enabled: true
+  min_samples_for_adaptation: 50
+  adaptation_weight: 0.3
+
+evaluation:
+  target_downtime_reduction: 0.40
+  lead_time_hours: 6
