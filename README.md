@@ -169,7 +169,7 @@ Running `python3 scripts/run_demo.py` on synthetic data (10 clients, 6,200 serve
 ### Clone & Install
 
 ```bash
-git clone https://github.com/YOUR_USERNAME/enterprise-server-failure-prediction.git
+git clone https://github.com/Prayagxraj/enterprise-server-failure-prediction.git
 cd enterprise-server-failure-prediction
 python3 -m pip install -r requirements.txt
 ```
